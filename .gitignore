@@ -1,0 +1,13 @@
+# Local runtime logs and machine-specific user configuration
+catia_gestures.log
+*.log
+gestures_config.json
+
+# Backup / temporary files
+*.bak
+*.tmp
+*.user
+*.suo
+.vs/
+bin/
+obj/
