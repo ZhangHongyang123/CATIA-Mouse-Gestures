@@ -2,6 +2,7 @@
 catia_gestures.log
 *.log
 gestures_config.json
+launch_catia_with_gestures.vbs
 
 # Backup / temporary files
 *.bak

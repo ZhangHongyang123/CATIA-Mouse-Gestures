@@ -24,6 +24,9 @@ namespace CatiaGestures
         private volatile string _detectedMode = "Part";
         private volatile string _lastStatus = "等待 CATIA V5...";
         private DateTime _lastPollUtc = DateTime.MinValue;
+        private int _pendingZoomSteps = 0;
+
+        public static readonly IntPtr INJECTED_MAGIC = new IntPtr(0x43415447); // "CATG"
 
         public bool IsConnected { get { return _connected; } }
         public string WorkbenchId { get { return _workbenchId; } }
@@ -59,6 +62,17 @@ namespace CatiaGestures
             _workEvent.Set();
         }
 
+        /// <summary>
+        /// Coalesced smooth zoom request safe to call from WH_MOUSE_LL (&lt;0.001ms).
+        /// steps &gt; 0 zooms in, steps &lt; 0 zooms out.
+        /// </summary>
+        public void RequestZoom(int steps)
+        {
+            if (steps == 0) return;
+            Interlocked.Add(ref _pendingZoomSteps, steps);
+            _workEvent.Set();
+        }
+
         public void ExecuteSlot(GestureSlot slot, Action<string> onResult = null)
         {
             if (slot == null) return;
@@ -80,6 +94,13 @@ namespace CatiaGestures
         {
             while (!_disposed)
             {
+                int zoomSteps = Interlocked.Exchange(ref _pendingZoomSteps, 0);
+                if (zoomSteps != 0)
+                {
+                    try { ExecuteZoom(zoomSteps); }
+                    catch (Exception ex) { Logger.Log("Zoom error: " + ex.Message); }
+                }
+
                 Action act;
                 while (_queue.TryDequeue(out act))
                 {
@@ -298,9 +319,107 @@ namespace CatiaGestures
             return target.GetType().InvokeMember(prop, BindingFlags.GetProperty, null, target, null);
         }
 
+        private static void InvokeSet(object target, string prop, object val)
+        {
+            target.GetType().InvokeMember(prop, BindingFlags.SetProperty, null, target, new[] { val });
+        }
+
         private static object InvokeMethod(object target, string method, params object[] args)
         {
             return target.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, target, args);
+        }
+
+        private bool _loggedZoomMode = false;
+
+        private void ExecuteZoom(int steps)
+        {
+            // Clamp burst steps to avoid extreme single-frame jumps
+            if (steps > 6) steps = 6;
+            if (steps < -6) steps = -6;
+
+            if (TryComZoom(steps))
+            {
+                if (!_loggedZoomMode)
+                {
+                    _loggedZoomMode = true;
+                    Logger.Log("SW-NAV: Zoom using CATIA COM Viewpoint.Zoom (smooth mode)");
+                }
+                return;
+            }
+
+            if (!_loggedZoomMode)
+            {
+                _loggedZoomMode = true;
+                Logger.Log("SW-NAV: Zoom using native MMB+RMB fallback");
+            }
+            // Fallback when a modal/dialog temporarily blocks CATIA COM
+            NativeMouseZoom(steps);
+        }
+
+        private bool TryComZoom(int steps)
+        {
+            if (!EnsureConnected() || _catiaObj == null) return false;
+            try
+            {
+                object win = InvokeGet(_catiaObj, "ActiveWindow");
+                if (win == null) return false;
+                object viewer = InvokeGet(win, "ActiveViewer");
+                if (viewer == null) return false;
+
+                object vp = null;
+                try { vp = InvokeGet(viewer, "Viewpoint3D"); } catch { }
+                if (vp == null)
+                {
+                    try { vp = InvokeGet(viewer, "Viewpoint2D"); } catch { }
+                }
+                if (vp == null) return false;
+
+                double curZoom = Convert.ToDouble(InvokeGet(vp, "Zoom"));
+                double factor = Math.Pow(1.16, steps);
+                double nextZoom = curZoom * factor;
+                if (nextZoom < 1e-6) nextZoom = 1e-6;
+                if (nextZoom > 1e6) nextZoom = 1e6;
+
+                InvokeSet(vp, "Zoom", nextZoom);
+                InvokeMethod(viewer, "Update");
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void NativeMouseZoom(int steps)
+        {
+            // CATIA native zoom gesture: Hold MMB -> click RMB -> drag up (ZoomIn) / down (ZoomOut) -> release MMB
+            POINT orig;
+            bool gotPos = GetCursorPos(out orig);
+            int dy = -steps * 22; // negative dy = drag up = Zoom In; positive dy = drag down = Zoom Out
+
+            SendMouseInput(MOUSEEVENTF_MIDDLEDOWN, 0, 0);
+            SendMouseInput(MOUSEEVENTF_RIGHTDOWN, 0, 0);
+            SendMouseInput(MOUSEEVENTF_RIGHTUP, 0, 0);
+            Thread.Sleep(12);
+            SendMouseInput(MOUSEEVENTF_MOVE, 0, dy);
+            Thread.Sleep(12);
+            SendMouseInput(MOUSEEVENTF_MIDDLEUP, 0, 0);
+
+            if (gotPos)
+            {
+                SetCursorPos(orig.X, orig.Y);
+            }
+        }
+
+        private static void SendMouseInput(uint flags, int dx, int dy)
+        {
+            INPUT[] inp = new INPUT[1];
+            inp[0].type = INPUT_MOUSE;
+            inp[0].U.mi.dx = dx;
+            inp[0].U.mi.dy = dy;
+            inp[0].U.mi.dwFlags = flags;
+            inp[0].U.mi.dwExtraInfo = INJECTED_MAGIC;
+            SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
         }
 
         public void Dispose()
@@ -337,6 +456,7 @@ namespace CatiaGestures
         private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
         private static IntPtr _cachedFgHwnd = IntPtr.Zero;
         private static bool _cachedFgIsCatia = false;
+        private static bool _cachedFgIsDialog = false;
 
         /// <summary>
         /// Ultra-fast, zero-allocation foreground check safe to call inside WH_MOUSE_LL!
@@ -348,6 +468,7 @@ namespace CatiaGestures
             if (hwnd == _cachedFgHwnd) return _cachedFgIsCatia;
 
             bool isCatia = false;
+            bool isDialog = false;
             try
             {
                 uint pid;
@@ -373,11 +494,19 @@ namespace CatiaGestures
                         }
                     }
                 }
+                if (isCatia)
+                {
+                    var clsSb = new StringBuilder(64);
+                    GetClassName(hwnd, clsSb, clsSb.Capacity);
+                    string cls = clsSb.ToString();
+                    isDialog = (cls == "#32770" || cls == "#32768");
+                }
             }
             catch { }
 
             _cachedFgHwnd = hwnd;
             _cachedFgIsCatia = isCatia;
+            _cachedFgIsDialog = isDialog;
             return isCatia;
         }
 
@@ -409,11 +538,59 @@ namespace CatiaGestures
             return cls.ToString() == "#32768"; // Win32 popup menu
         }
 
+        /// <summary>
+        /// Zero-blocking check safe to call inside WH_MOUSE_LL (NO WindowFromPoint / WM_NCHITTEST!).
+        /// Returns true when CATIA is foreground and cursor is in the 3D/2D viewport area.
+        /// </summary>
+        public static bool IsCatiaViewportUnderCursor(int x, int y)
+        {
+            if (!IsCatiaForegroundFast()) return false;
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+
+            RECT r;
+            if (!GetWindowRect(fg, out r)) return false;
+
+            if (_cachedFgIsDialog)
+            {
+                // Foreground is a CATIA dialog (e.g. Pad Definition or Tools->Options).
+                // If cursor is INSIDE the dialog, do NOT intercept wheel/MMB so lists & spinboxes scroll normally.
+                // If cursor is OUTSIDE the dialog (over the 3D viewport behind it), allow SW zoom/rotate!
+                bool insideDialog = (x >= r.Left && x <= r.Right && y >= r.Top && y <= r.Bottom);
+                return !insideDialog;
+            }
+
+            // Main CATIA frame is foreground: exclude titlebar/menubar top band and statusbar bottom band
+            return (x >= r.Left && x <= r.Right && y >= r.Top + 56 && y <= r.Bottom - 26);
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT { public int X; public int Y; }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
         [DllImport("user32.dll")]
         private static extern IntPtr WindowFromPoint(POINT pt);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetCursorPos(int X, int Y);
+
+        private const uint INPUT_MOUSE = 0;
+        private const uint MOUSEEVENTF_MOVE = 0x0001;
+        private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+        private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+        private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+        private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
 
         // SendInput for Hotkeys
         [StructLayout(LayoutKind.Sequential)]

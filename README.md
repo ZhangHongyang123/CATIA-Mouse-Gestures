@@ -3,10 +3,10 @@
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-blue.svg)](#)
 [![Target: CATIA V5](https://img.shields.io/badge/Target-CATIA%20V5%20(x86%20%26%20x64)-orange.svg)](#)
-[![Size](https://img.shields.io/badge/Binary-~85%20KB%20Zero--Dependency-brightgreen.svg)](#)
+[![Size](https://img.shields.io/badge/Binary-~94%20KB%20Zero--Dependency-brightgreen.svg)](#)
 
-将 **SolidWorks 经典的 12 向可视化鼠标笔势轮盘** 原汁原味移植到 **CATIA V5** 的轻量级原生工具！  
-仅 **~85 KB**、免安装、零外部依赖，支持**自动识别 CATIA 工作台**、**全可视化自定义笔势与本机命令库一键搜索**，且**完全不与 CATIA 中键+右键旋转/缩放冲突**。
+将 **SolidWorks 经典的 12 向可视化鼠标笔势轮盘** 与 **SolidWorks 同款 3D 视角操控（滚轮缩放 / 中键旋转 / Ctrl+中键平移）** 原汁原味移植到 **CATIA V5** 的轻量级原生工具！  
+仅 **~94 KB**、免安装、零外部依赖，支持**自动识别 CATIA 工作台**、**全可视化自定义笔势与本机命令库一键搜索**，经高频操作压测稳如泰山。
 
 <p align="center">
   <img src="docs/wheels_preview.png" alt="CATIA Mouse Gestures 4套12向轮盘实机渲染预览" width="660" />
@@ -18,14 +18,18 @@
 
 - **🎯 自动识别当前工作台（4 套独立 12 向轮盘）**  
   通过 CATIA V5 原生 COM 接口（`CATIA.Application` → `GetWorkbenchId()`）实时自动判断当前处于 **零件 (`PrtCfg`) / 草图 (`CS0WKS`) / 装配体 (`Assembly`) / 工程图 (`Drw`)**，进出草图 0.18 秒内自动切换对应轮盘，无需手动切换。
+- **🧭 SolidWorks 同款 3D 视角操控（可一键开关 / 反转滚轮）**  
+  - **鼠标滚轮 上 / 下** → **视角缩小 / 放大**（优先采用 CATIA COM `Viewpoint.Zoom` 无光标抖动平滑缩放，模态对话框期间自动无缝降级原生手势；按住 `Shift + 滚轮` 可透传原生滚轮）；
+  - **按住鼠标中键 + 拖动** → **3D 旋转零件**（短按中键不拖动依然保留 CATIA 原生「重定旋转中心」）；
+  - **`Ctrl` + 按住鼠标中键 + 拖动** → **平移零件**（独创“平移瞬间对 CATIA 隐藏 `Ctrl` 并在松手后无痕还原”机制，完美绕开 CATIA 原生 `Ctrl+中键=缩放` 冲突，且完全不影响 `Ctrl+S` / `Ctrl+Z` / `Ctrl+多选` 等一切快捷键）；
+  - 仅在 CATIA 绘图视口内生效，鼠标移到选项弹窗、下拉菜单、列表框时自动放行。
 - **🖱️ SolidWorks 原生手感，零冲突避让 CATIA 三维操作**
   - 默认 **按住右键拖动** 呼出轮盘（与 SolidWorks 肌肉记忆完全一致）：
-    - **中键 + 右键** 旋转/缩放 3D 视图 → **100% 放行不拦截**；
     - **右键短按**（未拖动）→ **正常弹出 CATIA 原生右键菜单**；
     - **右键拖动 ≥ 14px** → 弹出不抢焦点的半透明 12 向轮盘，**划出外圈自动甩手触发**（可开关），退回圆心松手或按 `Esc` 取消。
   - 同时支持在设置/托盘切换为 **鼠标侧键 1/2 拖动** 或 **Alt + 右键拖动**。
-- **⚡ 专为高回报率鼠标优化（防 Windows 掉钩）**  
-  底层 `WH_MOUSE_LL` 钩子运行在独立的 `AboveNormal` 纯消息循环线程中（零 GDI+ / 零 COM / 零进程枚举阻塞），配合静态底环缓存与 60FPS 合并渲染，即使使用 1000Hz–8000Hz 电竞鼠标也稳如泰山、极低 CPU 占用。
+- **⚡ 专为高回报率鼠标优化（异步注入 + 2 秒自动看门狗）**  
+  底层 `WH_MOUSE_LL` / `WH_KEYBOARD_LL` 钩子运行在独立的 `AboveNormal` 纯消息循环线程中，所有 `SendInput` 全部由专用异步线程发送（零重入、零 `WindowFromPoint` 跨进程阻塞），内置 **2 秒钩子心跳看门狗（Watchdog）**，即使在 1000Hz–8000Hz 电竞鼠标与高频压测下也永不掉钩。
 - **🛠️ 完整可视化自定义功能（开箱即改）**
   - **可视化 12 向编辑画布**：左键点击任意扇区即可编辑，右键直接在画布上试滑预览真实轮盘；
   - **内置 CATIA 本机命令库搜索器**：点击 **「🔍 从本机 CATIA 命令库搜索并一键填入」**，自动扫描你本机 CATIA 的中英文命令表与官方图标库，搜「倒圆角 / 孔 / 阵列 / 抽壳 / Fillet / Hole」双击即可一键填入命令与官方透明图标；

@@ -92,6 +92,8 @@ namespace CatiaGestures
     public class AppConfig
     {
         public bool Enabled { get; set; }
+        public bool SwNavigationEnabled { get; set; } // SolidWorks-style 3D navigation: Wheel zoom, MMB rotate, Ctrl+MMB pan
+        public bool SwZoomInvert { get; set; }        // false: WheelUp=ZoomOut, WheelDown=ZoomIn (SolidWorks default)
         public string TriggerMode { get; set; }     // "RightDrag", "XButton1Drag", "XButton2Drag", "AltRightDrag"
         public string ForceMode { get; set; }       // "Auto", "Part", "Sketch", "Assembly", "Drawing"
         public bool SweepTrigger { get; set; }      // SolidWorks style: trigger immediately when crossing outer rim
@@ -106,6 +108,8 @@ namespace CatiaGestures
         public AppConfig()
         {
             Enabled = true;
+            SwNavigationEnabled = true;
+            SwZoomInvert = false;
             TriggerMode = "RightDrag";
             ForceMode = "Auto";
             SweepTrigger = true;

@@ -19,6 +19,8 @@ namespace CatiaGestures
         private CheckBox _chkSweep;
         private CheckBox _chkZh;
         private CheckBox _chkAutoStart;
+        private CheckBox _chkSwNav;
+        private CheckBox _chkSwZoomInvert;
         private NumericUpDown _numDrag;
         private NumericUpDown _numRadius;
 
@@ -140,7 +142,7 @@ namespace CatiaGestures
             {
                 Text = "全局触发与手感设置",
                 Dock = DockStyle.Top,
-                Height = 96,
+                Height = 124,
                 Padding = new Padding(10, 6, 10, 6)
             };
 
@@ -205,10 +207,32 @@ namespace CatiaGestures
             var lblRad = new Label { Text = "轮盘半径(px)：", Location = new Point(592, 60), AutoSize = true };
             _numRadius = new NumericUpDown { Location = new Point(684, 56), Width = 58, Minimum = 95, Maximum = 210 };
 
+            _chkSwNav = new CheckBox
+            {
+                Text = "启用 SW 同款视角操控（滚轮上/下=缩小/放大 · 中键拖动=旋转 · Ctrl+中键拖动=平移）",
+                Location = new Point(14, 90),
+                AutoSize = true
+            };
+            _chkSwNav.CheckedChanged += (s, e) =>
+            {
+                if (!_loadingSlot) { _config.SwNavigationEnabled = _chkSwNav.Checked; _config.Save(); }
+            };
+            _chkSwZoomInvert = new CheckBox
+            {
+                Text = "反转滚轮方向",
+                Location = new Point(612, 90),
+                AutoSize = true
+            };
+            _chkSwZoomInvert.CheckedChanged += (s, e) =>
+            {
+                if (!_loadingSlot) { _config.SwZoomInvert = _chkSwZoomInvert.Checked; _config.Save(); }
+            };
+
             grpGlobal.Controls.AddRange(new Control[]
             {
                 lblTrig, _cmbTrigger, lblMode, _cmbForceMode, _chkAutoStart,
-                _chkSweep, _chkZh, lblDrag, _numDrag, lblRad, _numRadius
+                _chkSweep, _chkZh, lblDrag, _numDrag, lblRad, _numRadius,
+                _chkSwNav, _chkSwZoomInvert
             });
             Controls.Add(grpGlobal);
             grpGlobal.BringToFront();
@@ -611,6 +635,8 @@ namespace CatiaGestures
             _chkSweep.Checked = _config.SweepTrigger;
             _chkZh.Checked = _config.PreferChineseCommand;
             _chkAutoStart.Checked = AppConfig.IsAutoStartEnabled();
+            _chkSwNav.Checked = _config.SwNavigationEnabled;
+            _chkSwZoomInvert.Checked = _config.SwZoomInvert;
             _numDrag.Value = Math.Max(_numDrag.Minimum, Math.Min(_numDrag.Maximum, _config.DragThresholdPx));
             _numRadius.Value = Math.Max(_numRadius.Minimum, Math.Min(_numRadius.Maximum, _config.OuterRadiusPx));
             _loadingSlot = false;
@@ -624,6 +650,8 @@ namespace CatiaGestures
             _config.ForceMode = modes[Math.Max(0, _cmbForceMode.SelectedIndex)];
             _config.SweepTrigger = _chkSweep.Checked;
             _config.PreferChineseCommand = _chkZh.Checked;
+            _config.SwNavigationEnabled = _chkSwNav.Checked;
+            _config.SwZoomInvert = _chkSwZoomInvert.Checked;
             _config.DragThresholdPx = (int)_numDrag.Value;
             _config.OuterRadiusPx = (int)_numRadius.Value;
             _config.InnerRadiusPx = Math.Max(34, (int)Math.Round(_config.OuterRadiusPx * 0.35));

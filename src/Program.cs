@@ -54,10 +54,13 @@ namespace CatiaGestures
         private readonly WheelOverlay _overlay;
         private readonly MouseHook _hook;
         private readonly NotifyIcon _tray;
+        private readonly System.Windows.Forms.Timer _watchdogTimer;
+        private Point _lastWatchdogCursor = Point.Empty;
 
         private SettingsForm _settingsForm;
         private ToolStripMenuItem _miStatus;
         private ToolStripMenuItem _miEnabled;
+        private ToolStripMenuItem _miSwNav;
         private ToolStripMenuItem _miSweep;
 
         public TrayAppContext(bool openSettingsOnStart)
@@ -81,8 +84,28 @@ namespace CatiaGestures
             _catia.StatusChanged += OnCatiaStatusChanged;
             _catia.RequestRefresh();
 
+            // Automatic hook watchdog: if cursor moves but WH_MOUSE_LL hasn't fired for >2.5s, auto-reinstall!
+            _lastWatchdogCursor = Cursor.Position;
+            _watchdogTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            _watchdogTimer.Tick += (s, e) =>
+            {
+                Point cur = Cursor.Position;
+                bool moved = (cur != _lastWatchdogCursor);
+                _lastWatchdogCursor = cur;
+                if (moved && _config.Enabled)
+                {
+                    int silentMs = unchecked(Environment.TickCount - _hook.LastHookTick);
+                    if (silentMs > 2500)
+                    {
+                        Logger.Log("WATCHDOG: Hook silent for " + silentMs + "ms while cursor moved -> auto-reinstalling!");
+                        _hook.Reinstall();
+                    }
+                }
+            };
+            _watchdogTimer.Start();
+
             _tray.ShowBalloonTip(3500, "CATIA 鼠标笔势已启动",
-                "在 CATIA 中按住右键拖动即可呼出 12 向轮盘（中键+右键旋转完全不受影响）。双击托盘图标可打开可视化设置与试滑预览！",
+                "已启用 SolidWorks 同款 12 向右键轮盘 & 视角操控（滚轮缩放 / 中键旋转 / Ctrl+中键平移）。双击托盘图标可自定义！",
                 ToolTipIcon.Info);
 
             if (openSettingsOnStart)
@@ -110,6 +133,18 @@ namespace CatiaGestures
                 _config.Save();
             };
             menu.Items.Add(_miEnabled);
+
+            _miSwNav = new ToolStripMenuItem("SW 同款视角操控 (滚轮缩放/中键旋转/Ctrl+中键平移)")
+            {
+                Checked = _config.SwNavigationEnabled,
+                CheckOnClick = true
+            };
+            _miSwNav.CheckedChanged += (s, e) =>
+            {
+                _config.SwNavigationEnabled = _miSwNav.Checked;
+                _config.Save();
+            };
+            menu.Items.Add(_miSwNav);
 
             _miSweep = new ToolStripMenuItem("划出外圈自动触发 (SW手感)")
             {
